@@ -125,6 +125,21 @@ test("renaming a card sends set-new and unset-old in ONE batch", async () => {
   assert.deepEqual(Object.keys(cards).sort(), ["大肥鱼", "很严肃"].sort());
 });
 
+test("renaming the default card moves `active` in the same batch", async () => {
+  const { scope, view } = await mountSettings();
+  buttonByText(cardRow(view, "大肥鱼"), "编辑").props.onClick();
+  let state = typeInto(refresh(view), "input", "很肥鱼");
+  buttonByText(state.tree, "保存卡片").props.onClick();
+  await settle();
+  assert.equal(scope.writes.length, 1);
+  assert.deepEqual(scope.writes[0].ops, [
+    { op: "set", path: ["cards", "很肥鱼"], value: "你是一条大肥鱼。" },
+    { op: "unset", path: ["cards", "大肥鱼"] },
+    { op: "set", path: ["active"], value: "很肥鱼" },
+  ]);
+  assert.equal(scope.getSnapshot().value.active, "很肥鱼");
+});
+
 test("renaming onto an existing card is refused instead of overwriting it", async () => {
   const { scope, view } = await mountSettings();
   buttonByText(cardRow(view, "严肃"), "编辑").props.onClick();
@@ -236,6 +251,22 @@ test("a refused write reports notApplied and keeps the user's draft", async () =
   assert.equal(one(after.tree, "textarea").props.value, "新内容");
 });
 
+test("a refused delete of the card being edited keeps the unsaved draft", async () => {
+  const { scope, view } = await mountSettings({ refuse: true });
+  buttonByText(cardRow(view, "严肃"), "编辑").props.onClick();
+  let state = typeInto(refresh(view), "textarea", "还没落盘的改动");
+  buttonByText(cardRow(state, "严肃"), "删除").props.onClick();
+  await settle();
+  state = refresh(state);
+  buttonByText(cardRow(state, "严肃"), "再点一次删除").props.onClick();
+  await settle();
+  assert.equal(scope.writes.length, 1, "the delete was attempted");
+  const after = refresh(state);
+  assert.equal(one(after.tree, "textarea").props.value, "还没落盘的改动", "the draft survives a refused delete");
+  assert.equal(one(after.tree, "input", { type: "text" }).props.value, "严肃");
+  assert.match(textOf(after.tree), /宿主没有接受这次修改/);
+});
+
 test("a read-only profile disables every control", async () => {
   const { view } = await mountSettings({ writable: false });
   assert.equal(one(view.tree, "fieldset", { className: "__sl_root dsh-flat" }).props.disabled, true);
@@ -248,8 +279,47 @@ test("a read-only profile disables every control", async () => {
   for (const node of findAll(view.tree, (node) => node.type === "button" && node.props.role === undefined)) {
     assert.equal(node.props.disabled, true, "row actions are disabled too");
   }
+  assert.equal(one(view.tree, "input", { type: "text" }).props.disabled, true, "the name input carries its own gate");
+  assert.equal(one(view.tree, "textarea").props.disabled, true, "the content input carries its own gate");
 });
 
+
+test("a workspace row with no path does not render a ghost row", async () => {
+  const fetch = async () => new Response(JSON.stringify({
+    version: 1, ok: true,
+    workspaces: [{ title: "幽灵" }, { path: "D:\\Real", title: "实" }, { path: "D:\\Real", title: "实二" }],
+  }), { status: 200, headers: { "content-type": "application/json" } });
+  const { view } = await mountSettings({ fetch });
+  const rows = findAll(view.tree, (node) => node.type === "select" && node.props.className === "__sl_input");
+  assert.equal(rows.length, 1, "only the one real workspace renders, pathless and duplicate entries are dropped");
+});
+
+test("a workspace choice pointing at a blank card shows the missing marker instead of a blank select", async () => {
+  const fetch = async () => new Response(JSON.stringify({ version: 1, ok: true, workspaces: [{ path: "D:\\WSX", title: "X" }] }), { status: 200, headers: { "content-type": "application/json" } });
+  const { view } = await mountSettings({
+    config: { ...BASE_CONFIG, cards: { 大肥鱼: "你是一条大肥鱼。", 空白: "   " }, workspaces: { "D:\\WSX": "空白" } },
+    fetch,
+  });
+  const wsSelect = findAll(view.tree, (node) => node.type === "select" && node.props.className === "__sl_input")[0];
+  assert.ok(wsSelect, "the workspace row renders");
+  assert.equal(wsSelect.props.value, "空白");
+  const optionValues = findAll(wsSelect, (node) => node.type === "option").map((node) => node.props.value);
+  assert.ok(optionValues.includes("空白"), "a matching option exists for the stored value");
+});
+
+test("an unset against a snapshot without a user layer is not reported applied", async () => {
+  const { plugin } = await mountSettings();
+  const applied = plugin.__test.settingsOpsApplied(
+    { status: "ready", value: { cards: {} } },
+    [{ op: "unset", path: ["cards", "严肃"] }],
+  );
+  assert.equal(applied, false, "an unverifiable unset must not pass as applied");
+  const appliedWithUser = plugin.__test.settingsOpsApplied(
+    { status: "ready", value: { cards: {} }, user: { cards: {} } },
+    [{ op: "unset", path: ["cards", "严肃"] }],
+  );
+  assert.equal(appliedWithUser, true);
+});
 
 test("creating a card under an existing name is refused instead of overwriting it", async () => {
   const { scope, view } = await mountSettings();

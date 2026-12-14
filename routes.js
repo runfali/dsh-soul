@@ -51,7 +51,13 @@ export function jsonBody(value, status = 200) {
 function headerOf(request, name) {
   const headers = request?.headers;
   if (!headers || typeof headers.get !== "function") return null;
-  return headers.get(name);
+  // A hostile/broken Headers-like object can throw on get(); a check that
+  // throws past the handler would surface as a 500 instead of a refusal.
+  try {
+    return headers.get(name);
+  } catch {
+    return null;
+  }
 }
 
 /** Absolute URL or null; a relative/garbage value must not throw past the check. */
@@ -61,6 +67,16 @@ function parseUrl(value) {
   } catch {
     return null;
   }
+}
+
+/** WHATWG URL host with the scheme's default port removed (`:80` http, `:443` https). */
+function bareHost(url) {
+  const host = url.host.toLowerCase();
+  const port = url.port;
+  if ((url.protocol === "http:" && port === "80") || (url.protocol === "https:" && port === "443")) {
+    return host.slice(0, host.length - (port.length + 1));
+  }
+  return host;
 }
 
 /**
@@ -88,14 +104,25 @@ export function requestRefusal(request) {
     const host = String(headerOf(request, "host") ?? "").trim().toLowerCase();
     if (host === "") return { status: 403, error: REFUSED };
     const claimedUrl = parseUrl(claimed);
-    if (claimedUrl === null || claimedUrl.host.toLowerCase() !== host) return { status: 403, error: REFUSED };
+    // WHATWG URL drops an explicit default port from `host` (`http://x:80` parses
+    // to host "x"); compare through the same lens or a browser that spells the
+    // port out is refused as cross-site.
+    if (claimedUrl === null || bareHost(claimedUrl) !== host) return { status: 403, error: REFUSED };
   }
   return null;
 }
 
 /** One line of host error text for a log line and the response body. */
 export function oneLine(error) {
-  const text = String(error?.message ?? error ?? "").replace(/\s+/g, " ").trim();
+  let text;
+  try {
+    text = String(error?.message ?? error ?? "");
+  } catch {
+    // A hostile Error-like object whose `message` getter throws must not take
+    // the catch block down with it while it is formatting the failure.
+    text = "";
+  }
+  text = text.replace(/\s+/g, " ").trim();
   return text.length > 300 ? `${text.slice(0, 297)}...` : text;
 }
 
@@ -124,6 +151,11 @@ export function registerJsonRoute(ctx, { path, build, label }) {
     return false;
   }
   const handler = async (request) => {
+    // Defense in depth: the registration already pins methods to POST, but the
+    // handler must not depend on it — a host that ignores the field would
+    // otherwise serve a GET (caches, prefetches, link previews).
+    const method = String(request?.method ?? "").toUpperCase();
+    if (method !== "POST") return jsonBody({ version: ROUTE_VERSION, error: "method not allowed" }, 405);
     const refusal = requestRefusal(request);
     if (refusal) return jsonBody({ version: ROUTE_VERSION, error: refusal.error }, refusal.status);
     try {

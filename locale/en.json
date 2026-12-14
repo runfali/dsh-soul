@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "dsh-soul",
-    "description": "Give DSH a soul: Markdown persona cards resolved per session and per workspace, injected into the system prompt; the model can only read them."
+    "title": "Persona cards",
+    "description": "Give DeepSeek Harness a soul: write Markdown persona cards in Settings, assign one per session or per workspace, and the active card is injected into the system prompt each turn. Manage cards under Settings → Plugins → dsh-soul; switch a session's card from the chat header or the new-session page. The model can read its active card with persona_read but can never write one."
   }
 }

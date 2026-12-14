@@ -19,7 +19,7 @@ A standalone plugin: it reads and writes exactly one settings document (`soul`) 
 > **Design commitments, in the order they constrain the code**
 >
 > 1. **Settings, not files.** Cards are ordinary settings values in the `soul` namespace. They hot-reload, they are visible in the settings UI, and they inherit the host's revision checks. Nothing is written to a data directory, and no file format is invented.
-> 2. **One section, one owner.** The prompt section is `dsh-soul:persona` — scoped by package, not by feature. The host throws on a duplicate section name and that throw lands inside `apply()`, so a generic name like `soul:persona` is the one most likely to collide and take the whole plugin down.
+> 2. **One section, one owner.** The prompt section is `dsh-soul:persona` — scoped by package, not by feature. In host 0.3.0 a duplicate registration no longer throws (the latest wins), but that silent overwrite is exactly why the name stays package-scoped: a duplicated `soul:persona` would silently shadow whichever plugin registered first.
 > 3. **Every write is the smallest one that does the job.** A session choice writes one key (`sessions.<id>`), a workspace choice writes one key (`workspaces.<path>`). Writing the whole map would copy lower-layer entries into the user layer and pin choices the user never made.
 > 4. **A write is not saved until the host agrees.** After mutating, the result is verified against the fresh snapshot; a resolved-but-refused write is reported as a failure, and the draft stays in the form.
 > 5. **Read-only for the model.** `persona_read` exists so an agent can quote its own persona; there is no write tool, no route that accepts card text, and no prompt-injection surface beyond what the user typed into the card.
@@ -61,10 +61,10 @@ The frame is a render-time wrapper only. `persona_read` still returns the card e
 
 ## Requirements
 
-- dsh `>=0.2.0-rc.2 <0.3.0-0`, with the `0.2.1-rc.*` releases listed individually in `dsh.compatibility`
+- dsh `^0.3.0-rc.1` (plus `>=0.2.0-rc.2 <0.3.0-0`, with the `0.2.1-rc.*` releases listed individually in `dsh.compatibility`)
 - Node `>=20.18`
 - React 18 as a peer (supplied by the harness)
-- Profiles `web` and `desktop`
+- Profile `desktop` only
 
 ## Install
 
@@ -76,15 +76,15 @@ npm ci                                          # the dev dependencies are neede
 dsh plugin --profile desktop add link:<absolute path to checkout>
 ```
 
-Use `--profile web` for the web profile. Restart DSH, then open **Settings → Plugins → dsh-soul**; the form lives on the component row, so open `dsh-soul ›` from the bundle's component list.
+Restart DSH, then open **Settings → Plugins → dsh-soul**; the form lives on the component row, so open `dsh-soul ›` from the bundle's component list.
 
 Once the package is published to a registry, the same command without `link:` installs it by name:
 
 ```sh
-dsh plugin --profile desktop add dsh-soul
+dsh plugin --profile desktop add @runfa.li/dsh-soul
 ```
 
-The bundle patch (`cordis.patch.yml`) declares the loader entry `id: dsh-soul` — the same string as the package and the settings namespace, because the plugin page prints the row id next to the module name and two different names there read as two different plugins. That id **is** the settings namespace: renaming it orphans every saved card. Before 0.2 the row was `soul`; the card still reads that namespace as a fallback, so an unrenamed profile keeps working.
+The bundle patch (`cordis.patch.yml`) declares the loader entry `id: dsh-soul`, which is also the settings namespace: the plugin page prints the row id next to the module name, and that id **is** the namespace, so renaming it orphans every saved card. The package itself is published scoped (`@runfa.li/dsh-soul`) because the unscoped `dsh-soul` name on npm belongs to another project; the scope never reaches the namespace or the row id. Before 0.2 the row was `soul`; the card still reads that namespace as a fallback, so an unrenamed profile keeps working.
 
 ## Quick start
 

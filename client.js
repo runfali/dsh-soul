@@ -17,7 +17,7 @@
  * be fenced against a revision the settings card had already superseded.
  */
 window.__ModuleLoader__.load({
-  id: "dsh-soul",
+  id: "@runfa.li/dsh-soul",
   factory: function (require) {
     "use strict";
     var module = { exports: {} };
@@ -126,8 +126,14 @@ select.__sl_input{appearance:none;padding-right:30px;background-image:url("data:
      *  that still declares `- id: soul` keeps working instead of showing a card
      *  with no settings behind it. */
     var LEGACY_CONFIG_NS = "soul";
-    /** The bundle (package) name the host keys this plugin by. */
-    var BUNDLE_KEY = "dsh-soul";
+    /**
+     * The bundle (package) name the host keys this plugin by. The published
+     * package is scoped, and the plugin manager builds its row-config key from
+     * the INSTALLED package name, so this must carry the scope too while the
+     * settings namespace below stays the short `dsh-soul` (saved cards live
+     * there and must not move).
+     */
+    var BUNDLE_KEY = "@runfa.li/dsh-soul";
     /** The composition row id this bundle inserts (see cordis.patch.yml). */
     var ROW_ID = "dsh-soul";
     /**
@@ -180,6 +186,7 @@ select.__sl_input{appearance:none;padding-right:30px;background-image:url("data:
       cardExists: "已存在同名人设卡；改名会覆盖它，请先删除或换个名字",
       cardTaken: "已存在同名人设卡；新建会覆盖它，请换个名字，或用那张卡的「编辑」",
       cardInBaseLayer: "已从设置里删除，但它来自宿主配置层（cordis.patch.yml 的 config），设置页删不掉",
+      missingCard: "（已不存在）",
 
       workspaceTitle: "按工作区指定人设",
       workspaceHint: "打开某个工作区的会话时，优先用它指定的卡。单个会话的选择仍然优先于这里。",
@@ -237,6 +244,7 @@ select.__sl_input{appearance:none;padding-right:30px;background-image:url("data:
       cardExists: "A card with that name already exists; renaming would overwrite it, so delete it first or pick another name",
       cardTaken: "A card with that name already exists; creating would overwrite it — pick another name, or edit that card",
       cardInBaseLayer: "Removed from these settings, but the card comes from the host configuration layer (a `config: {cards: …}` row) and cannot be deleted here",
+      missingCard: "(no longer exists)",
 
       workspaceTitle: "Persona per workspace",
       workspaceHint: "A session opened in this workspace uses the card chosen here. A per-session choice still wins.",
@@ -327,7 +335,7 @@ select.__sl_input{appearance:none;padding-right:30px;background-image:url("data:
      */
     function settingsOpsApplied(snapshot, ops) {
       if (!snapshot || snapshot.status !== "ready" || snapshot.value === void 0) return false;
-      var user = snapshot.user && typeof snapshot.user === "object" ? snapshot.user : {};
+      var user = snapshot.user && typeof snapshot.user === "object" ? snapshot.user : null;
       function at(root, path) {
         var node = root;
         for (var i = 0; i < path.length; i++) {
@@ -353,6 +361,10 @@ select.__sl_input{appearance:none;padding-right:30px;background-image:url("data:
         var leaf = op.path[op.path.length - 1];
         var parent = at(user, op.path.slice(0, -1));
         if (op.op === "unset") {
+          // No user layer to inspect (an old host) means the removal cannot be
+          // verified at all — report not-applied instead of letting the caller
+          // claim success over a write it never confirmed.
+          if (user === null) return false;
           if (parent !== void 0 && parent !== null && typeof parent === "object"
             && Object.prototype.hasOwnProperty.call(parent, leaf)) return false;
         } else if (!same(at(snapshot.value, op.path), op.value)) {
@@ -374,7 +386,12 @@ select.__sl_input{appearance:none;padding-right:30px;background-image:url("data:
      */
     function commitSettingsOps(scope, ops) {
       if (ops.length === 0) return Promise.resolve(true);
-      var snapshot = scope.getSnapshot();
+      var snapshot;
+      try {
+        snapshot = scope.getSnapshot();
+      } catch (error) {
+        return Promise.reject(error);
+      }
       // The host SPLICES on an array unset: the tail shifts down, so "the index
       // is gone" is the wrong postcondition and a committed splice reads as
       // refused. No caller unsets an array element today, so refuse one up front
@@ -389,37 +406,48 @@ select.__sl_input{appearance:none;padding-right:30px;background-image:url("data:
         }
       }
       var run;
-      if (typeof scope.mutate === "function") {
-        run = scope.mutate(ops, snapshot.revision);
-      } else {
-        run = ops.reduce(function (chain, op) {
-          return chain.then(function () {
-            var key = op.path[0];
-            if (op.path.length === 1) {
-              return op.op === "unset" ? scope.unset(key) : scope.set(key, op.value);
-            }
-            // `set(path[0], value)` on a nested path replaces the whole object
-            // (`cards: true`) and drops every other card. Merge the leaf into the
-            // top-level object instead, read from `snapshot.user` — the resolved
-            // `value` carries schema defaults, and writing those back would pin
-            // them in the user document.
-            if (op.path.length > 2) {
-              return Promise.reject(new Error("unsupported nested path without mutate(): " + op.path.join(".")));
-            }
-            var user = scope.getSnapshot().user;
-            var current = user !== null && typeof user === "object" ? user[key] : void 0;
-            if (Array.isArray(current)) {
-              return Promise.reject(new Error("unsupported array write without mutate(): " + op.path.join(".")));
-            }
-            var next = Object.assign({}, current !== null && typeof current === "object" ? current : null);
-            if (op.op === "unset") delete next[op.path[1]];
-            else next[op.path[1]] = op.value;
-            return scope.set(key, next);
-          });
-        }, Promise.resolve());
+      // A scope that throws synchronously (no scope at all, a dead getSnapshot)
+      // must take the same rejected path as an async failure, or the caller's
+      // busy flag and composer hold never clear.
+      try {
+        if (typeof scope.mutate === "function") {
+          run = scope.mutate(ops, snapshot.revision);
+        } else {
+          run = ops.reduce(function (chain, op) {
+            return chain.then(function () {
+              var key = op.path[0];
+              if (op.path.length === 1) {
+                return op.op === "unset" ? scope.unset(key) : scope.set(key, op.value);
+              }
+              // `set(path[0], value)` on a nested path replaces the whole object
+              // (`cards: true`) and drops every other card. Merge the leaf into the
+              // top-level object instead, read from `snapshot.user` — the resolved
+              // `value` carries schema defaults, and writing those back would pin
+              // them in the user document.
+              if (op.path.length > 2) {
+                return Promise.reject(new Error("unsupported nested path without mutate(): " + op.path.join(".")));
+              }
+              var user = scope.getSnapshot().user;
+              var current = user !== null && typeof user === "object" ? user[key] : void 0;
+              if (Array.isArray(current)) {
+                return Promise.reject(new Error("unsupported array write without mutate(): " + op.path.join(".")));
+              }
+              var next = Object.assign({}, current !== null && typeof current === "object" ? current : null);
+              if (op.op === "unset") delete next[op.path[1]];
+              else next[op.path[1]] = op.value;
+              return scope.set(key, next);
+            });
+          }, Promise.resolve());
+        }
+      } catch (error) {
+        return Promise.reject(error);
       }
       return Promise.resolve(run).then(function () {
-        return settingsOpsApplied(scope.getSnapshot(), ops);
+        try {
+          return settingsOpsApplied(scope.getSnapshot(), ops);
+        } catch {
+          return false;
+        }
       });
     }
 
@@ -497,11 +525,12 @@ select.__sl_input{appearance:none;padding-right:30px;background-image:url("data:
       var scope = props.scope;
       var sessionId = props.sessionId;
       var [snapshot, setSnapshot] = react.useState(function () {
-        return scope && typeof scope.getSnapshot === "function" ? scope.getSnapshot() : { status: "ready", value: {} };
+        return scope && typeof scope.getSnapshot === "function" ? scope.getSnapshot() : { status: "unavailable", value: {} };
       });
       var [busy, setBusy] = react.useState(false);
       var [error, setError] = react.useState(null);
       var writePending = react.useRef(false);
+      var prevSessionRef = react.useRef(sessionId);
       react.useEffect(function () {
         // No refresh call: the scope's public seam has no load(). Reads ride the
         // shared describe mirror, which re-reads on every host
@@ -513,6 +542,16 @@ select.__sl_input{appearance:none;padding-right:30px;background-image:url("data:
         // remount finds a disposed scope whose write queue no-ops.
         return function () { alive = false; if (un) un(); };
       }, [scope]);
+      // A host that reuses this instance across sessions must not carry the
+      // previous session's failure (or busy flag) onto the next one.
+      react.useEffect(function () {
+        if (prevSessionRef.current !== sessionId) {
+          prevSessionRef.current = sessionId;
+          writePending.current = false;
+          setBusy(false);
+          setError(null);
+        }
+      }, [sessionId]);
       var ready = snapshot.status === "ready" && snapshot.value !== void 0;
       if (!ready || !sessionId) return null;
       var writable = snapshot.writable !== false;
@@ -522,9 +561,11 @@ select.__sl_input{appearance:none;padding-right:30px;background-image:url("data:
       var sessions = plainObject(value.sessions);
       var names = usableCardNames(cards);
       var choice = typeof sessions[sessionId] === "string" ? sessions[sessionId] : "";
-      // A stored choice that names a card which is gone (or blank) reads as "no
-      // choice", not as a live selection of a card nothing can show.
-      if (choice && choice !== CHOICE_NONE && names.indexOf(choice) === -1) choice = "";
+      // A stored choice naming a card that no longer exists (or is blank) is
+      // shown as a marked missing option below — never disguised as "follow
+      // default" while the stored value still sits in the document (and would
+      // silently revive if a card with that name is recreated).
+      var missingChoice = choice && choice !== CHOICE_NONE && names.indexOf(choice) === -1 ? choice : null;
       function onChange(e) {
         if (writePending.current || !writable) return;
         writePending.current = true;
@@ -551,8 +592,11 @@ select.__sl_input{appearance:none;padding-right:30px;background-image:url("data:
           if (release) release();
           writePending.current = false;
           setBusy(false);
-          setSnapshot(scope.getSnapshot());
-          setError({ key: "error", detail: String(e && e.message || e) });
+          // The host's raw exception text is internal wording; the user sees
+          // the one human sentence, the detail stays in the console.
+          if (typeof console !== "undefined" && console.error) console.error(e);
+          try { setSnapshot(scope.getSnapshot()); } catch { /* reload what we can */ }
+          setError({ key: "error" });
         });
       }
       return h("label", { className: "__sl_switch" + (props.hero ? " __sl_switchHero" : ""), title: t("switchTitle") },
@@ -560,6 +604,7 @@ select.__sl_input{appearance:none;padding-right:30px;background-image:url("data:
         h("select", { className: "__sl_switchSelect", value: choice, disabled: busy || !writable, onChange: onChange },
           h("option", { value: "" }, t("autoOption")),
           h("option", { value: CHOICE_NONE }, t("noneOption")),
+          missingChoice ? h("option", { value: missingChoice, disabled: true }, missingChoice + " " + t("missingCard")) : null,
           names.map(function (cardName) {
             return h("option", { key: cardName, value: cardName }, cardName);
           })
@@ -611,7 +656,11 @@ select.__sl_input{appearance:none;padding-right:30px;background-image:url("data:
       if (names.length === 0) return t("rowSummaryNone");
       var active = value && typeof value.active === "string" ? value.active : "";
       var line = names.indexOf(active) >= 0 ? t("rowSummaryDefault") : t("rowSummary");
-      return line.replace("{count}", String(names.length)).replace("{name}", active);
+      // Function replacers: a card literally named "$&" must print as "$&", not
+      // be eaten as a replacement-pattern escape.
+      return line
+        .replace("{count}", function () { return String(names.length); })
+        .replace("{name}", function () { return active; });
     }
 
     function RowSummary(props) {
@@ -634,9 +683,9 @@ select.__sl_input{appearance:none;padding-right:30px;background-image:url("data:
       var t = props.t;
       var scope = props.scope;
       var [snapshot, setSnapshot] = react.useState(function () {
-        // An old host may not hand over a settings scope at all; the form must
-        // render (disabled-ish) instead of crashing on first paint.
-        return scope && typeof scope.getSnapshot === "function" ? scope.getSnapshot() : { status: "ready", value: {} };
+        // An old host may not hand over a settings scope at all; say so instead
+        // of painting a fake-ready form whose first click wedges.
+        return scope && typeof scope.getSnapshot === "function" ? scope.getSnapshot() : { status: "unavailable", value: {} };
       });
       var ready = snapshot.status === "ready" && snapshot.value !== void 0;
       // `writable: false` means this profile refuses writes; an older host omits
@@ -656,6 +705,7 @@ select.__sl_input{appearance:none;padding-right:30px;background-image:url("data:
       var [wsOptions, setWsOptions] = react.useState(null);
       var [wsFailed, setWsFailed] = react.useState(false);
       var wsAlive = react.useRef(false);
+      var wsSeq = react.useRef(0);
 
       react.useEffect(function () {
         var alive = true;
@@ -666,8 +716,12 @@ select.__sl_input{appearance:none;padding-right:30px;background-image:url("data:
 
       function loadWorkspaces() {
         if (typeof fetch !== "function") return;
+        // Overlapping reads (a write bumping revision auto-reloads while the
+        // user also refreshes) settle out of order; only the latest may paint,
+        // or a stale empty list can mark a freshly saved workspace as gone.
+        var seq = ++wsSeq.current;
         postJson(WORKSPACES_URL, {}).then(function (result) {
-          if (!wsAlive.current) return;
+          if (!wsAlive.current || seq !== wsSeq.current) return;
           // A list this build cannot read is NOT an empty list. `ok: false` means
           // the host could not answer (no registry, or not ready yet) and another
           // wire version is equally unreadable; rendering "you have no workspaces"
@@ -682,7 +736,7 @@ select.__sl_input{appearance:none;padding-right:30px;background-image:url("data:
         }).catch(function () {
           // postJson maps its own failures; this only keeps a throw inside the
           // handler above from becoming an unhandled rejection.
-          if (wsAlive.current) setWsFailed(true);
+          if (wsAlive.current && seq === wsSeq.current) setWsFailed(true);
         });
       }
       react.useEffect(function () {
@@ -741,8 +795,11 @@ select.__sl_input{appearance:none;padding-right:30px;background-image:url("data:
         }).catch(function (e) {
           writePending.current = false;
           setBusyGroup("");
-          setSnapshot(scope.getSnapshot());
-          setError({ key: "error", detail: String(e && e.message || e), group: group });
+          // Same rule as the switcher: the host's raw exception text stays in
+          // the console; the user reads one human sentence.
+          if (typeof console !== "undefined" && console.error) console.error(e);
+          try { setSnapshot(scope.getSnapshot()); } catch { /* reload what we can */ }
+          setError({ key: "error", group: group });
         });
       }
 
@@ -756,9 +813,20 @@ select.__sl_input{appearance:none;padding-right:30px;background-image:url("data:
       var names = usableCardNames(cards);
       var active = typeof value.active === "string" ? value.active : "";
       var wsMap = plainObject(value.workspaces);
-      var wsList = Array.isArray(wsOptions) ? wsOptions : [];
-      var listed = {};
-      wsList.forEach(function (entry) { if (entry && typeof entry.path === "string") listed[entry.path] = true; });
+      // The render below uses the same filtered list as `listed`: a pathless or
+      // duplicate entry must not become a ghost/duplicate row with an
+      // undefined write path.
+      var wsList = [];
+      var seenPaths = {};
+      if (Array.isArray(wsOptions)) {
+        wsOptions.forEach(function (entry) {
+          if (!entry || typeof entry.path !== "string" || entry.path === "") return;
+          if (Object.prototype.hasOwnProperty.call(seenPaths, entry.path)) return;
+          seenPaths[entry.path] = true;
+          wsList.push(entry);
+        });
+      }
+      var listed = seenPaths;
       // A mapping whose workspace was deleted is invisible in a registry-driven
       // list, so it could never be cleared again — it is listed explicitly. But
       // only a list that really arrived can call a mapping stale: while the read
@@ -795,8 +863,13 @@ select.__sl_input{appearance:none;padding-right:30px;background-image:url("data:
         }
         var ops = [{ op: "set", path: ["cards", nextName], value: content }];
         // An in-place rename MOVES the card: one batch, so a refused write can
-        // never leave the content in two cards or in neither.
-        if (editing && editing !== nextName) ops.push({ op: "unset", path: ["cards", editing] });
+        // never leave the content in two cards or in neither. Renaming the
+        // default card moves `active` in the same batch, or the default
+        // silently evaporates while the UI still reports "saved".
+        if (editing && editing !== nextName) {
+          ops.push({ op: "unset", path: ["cards", editing] });
+          if (editing === active) ops.push({ op: "set", path: ["active"], value: nextName });
+        }
         runWrite(ops, function () {
           setCardDraft({ name: "", content: "" });
           setEditing("");
@@ -828,16 +901,19 @@ select.__sl_input{appearance:none;padding-right:30px;background-image:url("data:
           return;
         }
         setConfirming("");
-        if (editing === cardName) {
-          setEditing("");
-          setCardDraft({ name: "", content: "" });
-        }
         // Deleting the active card also clears `active`. Both edits go in ONE
         // batch: as two writes each carried its own revision fence and the second
         // could be refused for a revision the first had just superseded.
         var ops = [{ op: "unset", path: ["cards", cardName] }];
         if (cardName === active) ops.push({ op: "unset", path: ["active"] });
         runWrite(ops, function () {
+          // The draft being edited is cleared only now, on confirmed success:
+          // a refused delete must keep the user's unsaved text, exactly like a
+          // refused save does.
+          if (editing === cardName) {
+            setEditing("");
+            setCardDraft({ name: "", content: "" });
+          }
           // The unset only removes the USER layer; a card that the composition
           // itself declares (a hand-written `config: {cards: …}` row) survives and
           // would look "still there" after a reported success. Say why instead of
@@ -908,9 +984,11 @@ select.__sl_input{appearance:none;padding-right:30px;background-image:url("data:
 
       function renderWsRow(path, title, stale) {
         var current = typeof wsMap[path] === "string" ? wsMap[path] : "";
-        // A saved choice naming a card that no longer exists must not look like
-        // "follow default" while it still suppresses the default card.
-        var missing = current !== "" && current !== CHOICE_NONE && !Object.hasOwn(cards, current);
+        // A saved choice naming a card that no longer exists (or is blank, so
+        // no option matches it) must not look like "follow default" while it
+        // still suppresses the default card. Missing is judged against the
+        // usable names — the same口径 the options are built from.
+        var missing = current !== "" && current !== CHOICE_NONE && names.indexOf(current) === -1;
         return h("div", { key: path, className: "__sl_cardRow" },
           h("span", { className: "__sl_cardName" }, title || path),
           stale ? h("span", { className: "__sl_badge" }, t("workspaceStale")) : null,
@@ -975,6 +1053,7 @@ select.__sl_input{appearance:none;padding-right:30px;background-image:url("data:
                     className: "__sl_input",
                     type: "text",
                     value: cardDraft.name,
+                    disabled: locked,
                     placeholder: t("cardNamePlaceholder"),
                     onChange: function (e) {
                       var next = e.target.value;
@@ -989,6 +1068,7 @@ select.__sl_input{appearance:none;padding-right:30px;background-image:url("data:
                   h("textarea", {
                     className: "__sl_input __sl_textarea",
                     value: cardDraft.content,
+                    disabled: locked,
                     onChange: function (e) {
                       var next = e.target.value;
                       setCardDraft(function (previous) { return Object.assign({}, previous, { content: next }); });
@@ -1099,32 +1179,24 @@ select.__sl_input{appearance:none;padding-right:30px;background-image:url("data:
         });
       });
       // The new-session page has no header to switch from, so it gets its own
-      // hero slot. Registered only when the switcher is visible at boot; the
-      // component also checks the live value, so toggling it hides the switcher
-      // on already-open pages without a re-registration.
-      var showHeroSwitcher = true;
-      try {
-        var bootSnapshot = scope.getSnapshot();
-        var bootValue = bootSnapshot && typeof bootSnapshot === "object" ? bootSnapshot.value : undefined;
-        if (bootValue && bootValue.showPersonaSwitcher === false) showHeroSwitcher = false;
-      } catch { /* scope not ready: default visible, the component check still applies */ }
-      if (showHeroSwitcher) {
-        ctx.slots.inject("conversation.hero.options", function () {
-          return ctx.slots.register({
-            name: "conversation.hero.options",
-            id: "soul-persona-hero",
-            order: 40,
-          }, function (props) {
-            return h(PersonaSwitcher, Object.assign({}, props, {
-              scope: scope,
-              t: t,
-              locale: ctx.locale,
-              hero: true,
-              holdComposer: function (sessionId, reason) { return holdComposer(props.blocks, sessionId, reason); },
-            }));
-          });
+      // hero slot, registered unconditionally like the header one: the
+      // component checks `showPersonaSwitcher` live, so toggling it hides or
+      // brings back both switchers without a re-registration (or a reload).
+      ctx.slots.inject("conversation.hero.options", function () {
+        return ctx.slots.register({
+          name: "conversation.hero.options",
+          id: "soul-persona-hero",
+          order: 40,
+        }, function (props) {
+          return h(PersonaSwitcher, Object.assign({}, props, {
+            scope: scope,
+            t: t,
+            locale: ctx.locale,
+            hero: true,
+            holdComposer: function (sessionId, reason) { return holdComposer(props.blocks, sessionId, reason); },
+          }));
         });
-      }
+      });
     }
 
     module.exports = exports;

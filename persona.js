@@ -136,20 +136,28 @@ export function skipsSubagent(config, agent) {
 export function resolveCard(config, target = {}) {
   const cards = plainObject(config?.cards);
   const sessions = plainObject(config?.sessions);
-  const sessionId = typeof target.sessionId === "string" ? target.sessionId : "";
+  // `target` may be an explicit null (a non-session caller); the default covers
+  // only `undefined`, so read through a plain empty object either way.
+  const safeTarget = (target && typeof target === "object") ? target : {};
+  const sessionId = typeof safeTarget.sessionId === "string" ? safeTarget.sessionId : "";
   const usable = (name) => hasCard(cards, name);
 
   if (sessionId && Object.hasOwn(sessions, sessionId)) {
-    const choice = sessions[sessionId];
+    // A hand-edited document can pad a choice (" none ", " 严肃"); workspace
+    // choices are already trimmed by workspaceChoice, so trim the session
+    // choice the same way, or " none " would fall through to the default
+    // instead of stopping the search.
+    const stored = sessions[sessionId];
+    const choice = typeof stored === "string" ? stored.trim() : stored;
     if (choice === CHOICE_NONE) return { name: null, text: null, source: "session" };
     if (usable(choice)) return { name: choice, text: cards[choice], source: "session" };
   }
 
-  const mapped = workspaceChoice(config?.workspaces, target.cwd);
+  const mapped = workspaceChoice(config?.workspaces, safeTarget.cwd);
   if (mapped === CHOICE_NONE) return { name: null, text: null, source: "workspace" };
   if (mapped && usable(mapped)) return { name: mapped, text: cards[mapped], source: "workspace" };
 
-  const active = config?.active;
+  const active = typeof config?.active === "string" ? config.active.trim() : config?.active;
   if (usable(active)) return { name: active, text: cards[active], source: "default" };
 
   return { name: null, text: null, source: null };

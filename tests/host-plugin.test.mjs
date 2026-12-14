@@ -191,6 +191,49 @@ test("the read-only endpoint is registered as a POST route", () => {
   }
 });
 
+test("a tool registration failure costs the tool, not the section or the route", () => {
+  const sections = [];
+  const routes = [];
+  const warnings = [];
+  const ctx = {
+    logger: { warn: (m) => warnings.push(m) },
+    systemPrompt: { section: (s) => { sections.push(s); return () => {}; } },
+    tools: { register: () => { throw new Error("duplicate tool persona_read"); } },
+    settings: {},
+    get: () => undefined,
+    inject: (deps, cb) => cb({ connection: { fetch: { register: (spec) => { routes.push(spec); return () => {}; } } }, effect: (fn) => fn() }),
+    effect: (fn) => fn(),
+  };
+  applyPlugin(ctx, { get: () => ({}) });
+  assert.equal(sections.length, 1, "the section still registers");
+  assert.equal(routes.length, 1, "the route still registers");
+  assert.ok(warnings.some((w) => /persona_read/.test(w)), "the failure is reported, not swallowed");
+});
+
+test("a section registration failure costs the section, not the tool or the route", () => {
+  const tools = [];
+  const routes = [];
+  const ctx = {
+    logger: { warn: () => {} },
+    systemPrompt: { section: () => { throw new Error("section table full"); } },
+    tools: { register: (t) => { tools.push(t); return () => {}; } },
+    settings: {},
+    get: () => undefined,
+    inject: (deps, cb) => cb({ connection: { fetch: { register: (spec) => { routes.push(spec); return () => {}; } } }, effect: (fn) => fn() }),
+    effect: (fn) => fn(),
+  };
+  applyPlugin(ctx, { get: () => ({}) });
+  assert.equal(tools.length, 1);
+  assert.equal(routes.length, 1);
+});
+
+test("persona_read answers an empty result when the live config read throws", async () => {
+  const host = fakeHost({ config: { cards: CARDS, active: "大肥鱼" } });
+  host.liveConfig.get = () => { throw new Error("config gone"); };
+  const read = await host.tools[0].execute({}, { agent: agent() });
+  assert.deepEqual(read, { exists: false, persona: "none", content: "", source: "none" });
+});
+
 async function call(host, path, request) {
   const route = host.routes.find((candidate) => candidate.path === path);
   assert.ok(route, `route ${path} was not registered`);
@@ -200,6 +243,16 @@ async function call(host, path, request) {
   }));
   return { status: response.status, body: await response.json() };
 }
+
+test("a GET on the workspaces route is refused instead of served", async () => {
+  const host = fakeHost({ config: {}, registry: { list: () => [] } });
+  const { status, body } = await call(host, ROUTE_WORKSPACES, new Request(`http://127.0.0.1:8147${ROUTE_WORKSPACES}`, {
+    method: "GET",
+    headers: { "content-type": "application/json" },
+  }));
+  assert.equal(status, 405);
+  assert.match(body.error, /method/i);
+});
 
 test("the workspace endpoint publishes title + path and drops empty paths", async () => {
   const host = fakeHost({

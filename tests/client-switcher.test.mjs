@@ -67,14 +67,30 @@ test("the off state is a choice, not an absence", async () => {
   assert.equal(select(view).props.value, "none");
 });
 
-test("a choice naming a card that is gone reads as follow-default", async () => {
+test("a choice naming a card that is gone is shown as a marked missing option", async () => {
   const { view } = await mountSwitcher({ config: { ...CONFIG, sessions: { s1: "已删除的卡" } } });
-  assert.equal(select(view).props.value, "");
+  assert.equal(select(view).props.value, "已删除的卡");
+  const values = optionValues(view);
+  assert.ok(values.includes("已删除的卡"), "the stored choice stays visible as its own option");
+  assert.match(textOf(view.tree), /已删除的卡.*已不存在/, "the missing choice is labelled, not disguised as follow-default");
 });
 
-test("a choice naming a blank card also reads as follow-default", async () => {
+test("a remembered error does not leak into the next session on the same instance", async () => {
+  const { view, entry } = await mountSwitcher({ refuse: true });
+  select(view).props.onChange({ target: { value: "严肃" } });
+  await settle();
+  assert.match(textOf(view.rerender().tree), /宿主没有接受这次修改/);
+  const element = entry.component({ sessionId: "s2" });
+  const swapped = view.rerender(element.props);
+  swapped.runEffects();
+  const next = swapped.rerender();
+  assert.doesNotMatch(textOf(next.tree), /宿主没有接受这次修改/, "the previous session's failure must not show under the next one");
+});
+
+test("a choice naming a blank card is shown as a marked missing option too", async () => {
   const { view } = await mountSwitcher({ config: { ...CONFIG, sessions: { s1: "空白" } } });
-  assert.equal(select(view).props.value, "");
+  assert.equal(select(view).props.value, "空白");
+  assert.ok(optionValues(view).includes("空白"));
 });
 
 test("picking a card writes only this session's key", async () => {
@@ -110,11 +126,11 @@ test("a second change while the first is saving is ignored", async () => {
   assert.equal(scope.writes.length, 1);
 });
 
-test("the switch is hidden when the card says so — and the hero slot is not registered", async () => {
+test("the switch is hidden when the card says so, and the hero slot is still registered for a later toggle-on", async () => {
   const { view } = await mountSwitcher({ config: { ...CONFIG, showPersonaSwitcher: false } });
   assert.equal(view.tree, null);
   const { applied } = await mountSwitcher({ config: { ...CONFIG, showPersonaSwitcher: false } });
-  assert.equal(applied.slots.some((slot) => slot.meta.name === "conversation.hero.options"), false);
+  assert.equal(applied.slots.some((slot) => slot.meta.name === "conversation.hero.options"), true, "hero must be registered so re-enabling the switch brings it back without a reload");
 });
 
 test("without a session there is nothing to switch", async () => {

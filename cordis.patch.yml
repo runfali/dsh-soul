@@ -11,4 +11,4 @@
 # readable; renaming it orphans every saved card.
 - insert:
     - id: dsh-soul
-      name: 'dsh-soul'
+      name: '@runfa.li/dsh-soul'

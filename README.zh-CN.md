@@ -19,7 +19,7 @@
 > **设计取舍（按约束代码的先后顺序）**
 >
 > 1. **存设置，不存文件。** 卡片就是 `soul` 命名空间里的普通设置值：跟随宿主的设置热更新、在设置 UI 里可见、沿用宿主的 revision 校验。不落数据目录，也不自创文件格式。
-> 2. **一个 section，一个主人。** 提示词 section 叫 `dsh-soul:persona`——按包名收窄，而不是按功能起名。宿主遇到同名 section 会在 `apply()` 里直接抛错，所以 `soul:persona` 这种通用名字恰恰是最容易撞车、把整个插件带崩的那一个。
+> 2. **一个 section，一个主人。** 提示词 section 叫 `dsh-soul:persona`——按包名收窄，而不是按功能起名。宿主 0.3.0 里同名注册不再抛错（最新者生效），正因为这种静默覆盖，所以名字才不能通用：`soul:persona` 撞上先注册者会被悄悄盖掉。
 > 3. **每次只写最小的那一个键。** 会话选择只写 `sessions.<id>`，工作区选择只写 `workspaces.<path>`。整表写入会把下层配置复制进用户层，把用户没做过的选择钉死。
 > 4. **宿主点头才算存上。** 写完之后拿新快照核对一遍；`mutate` 返回成功但值没变（非 volatile 路径、revision 冲突）会被当成失败报出来，草稿留在表单里。
 > 5. **对模型只读。** `persona_read` 只是让 agent 能引用自己的人设；没有写入工具、没有接受卡片正文的路由，除了用户自己写进卡片的文字之外没有别的注入面。
@@ -61,10 +61,10 @@
 
 ## 环境要求
 
-- dsh `>=0.2.0-rc.2 <0.3.0-0`，其中 `0.2.1-rc.*` 各版本在 `dsh.compatibility` 里逐个列出
+- dsh `^0.3.0-rc.1`（另含 `>=0.2.0-rc.2 <0.3.0-0`，其中 `0.2.1-rc.*` 各版本在 `dsh.compatibility` 里逐个列出）
 - Node `>=20.18`
 - React 18 作为 peer（由宿主提供）
-- 支持 `web` 与 `desktop` 两个 profile
+- 仅 `desktop` profile
 
 ## 安装
 
@@ -76,15 +76,15 @@ npm ci                                          # 开发依赖只给测试用，
 dsh plugin --profile desktop add link:<源码目录的绝对路径>
 ```
 
-web profile 把 `--profile` 换成 `web`。重启 DSH，然后打开 **设置 → 插件 → dsh-soul**；卡片在组件行里，点 包含的组件 中的 `dsh-soul ›` 进去。
+重启 DSH，然后打开 **设置 → 插件 → dsh-soul**；卡片在组件行里，点 包含的组件 中的 `dsh-soul ›` 进去。
 
 包发布到 registry 之后，同一条命令去掉 `link:` 就是按名字安装：
 
 ```sh
-dsh plugin --profile desktop add dsh-soul
+dsh plugin --profile desktop add @runfa.li/dsh-soul
 ```
 
-bundle patch（`cordis.patch.yml`）声明的加载器条目是 `id: dsh-soul`——和包名、设置命名空间是同一个字符串：插件页会把行 id 和模块名并排印出来，两个不同的名字在那儿看着就像两个插件。这个 id **就是**设置命名空间：改名等于把所有已存的卡片弄丢。0.2 之前这一行叫 `soul`，卡片仍会回退读取那个命名空间，所以还没改名的 profile 也能用。
+bundle patch（`cordis.patch.yml`）声明的加载器条目是 `id: dsh-soul`，它同时就是设置命名空间：插件页会把行 id 和模块名并排印出来，而这个 id **就是**命名空间，改名等于把所有已存的卡片弄丢。包本身用作用域名发布（`@runfa.li/dsh-soul`），因为 npm 上无作用域的 `dsh-soul` 已被另一个项目占用；作用域不进入命名空间，也不进入行 id。0.2 之前这一行叫 `soul`，卡片仍会回退读取那个命名空间，所以还没改名的 profile 也能用。
 
 ## 快速上手
 

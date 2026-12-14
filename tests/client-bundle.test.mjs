@@ -26,7 +26,7 @@ function fakeDocument() {
 test("the loader id is the package name — the host keys bundles by it", async () => {
   const { bundle } = await bootClient();
   assert.equal(bundle.id, packageJson.name);
-  assert.equal(bundle.id, "dsh-soul");
+  assert.equal(bundle.id, "@runfa.li/dsh-soul");
 });
 
 test("the bundle asks for react, and probes the host switch without requiring it", async () => {
@@ -60,7 +60,9 @@ test("apply registers the settings card plus both switcher mounts, once each", a
   // component row open a config page; a different string leaves it unclickable.
   // Both the current and the pre-0.2 row id are registered, so a profile that
   // has not been renamed keeps a clickable row.
-  assert.deepEqual(slots.slice(0, 2).map((entry) => entry.meta.key), ["dsh-soul#dsh-soul", "dsh-soul#soul"]);
+  // The host builds this key as `${package.name}#${rowId}`, and the published
+  // package is scoped — the prefix follows the package, not the row id.
+  assert.deepEqual(slots.slice(0, 2).map((entry) => entry.meta.key), ["@runfa.li/dsh-soul#dsh-soul", "@runfa.li/dsh-soul#soul"]);
   assert.equal(slots[0].meta.locale, "dshSoul");
   assert.equal(slots[2].meta.id, "soul-persona");
   assert.equal(slots[3].meta.id, "soul-persona-hero");
@@ -92,11 +94,11 @@ test("a profile still declaring the old `soul` row keeps working", async () => {
   assert.equal(none.slots.find((slot) => slot.meta.name === "plugins.row.config").component({ view: "summary" }).props.scope, pending);
 });
 
-test("hiding the switcher at boot skips the hero registration only", async () => {
+test("hiding the switcher at boot still registers the hero slot (the component hides it live)", async () => {
   const { plugin } = await bootClient();
   const scope = { getSnapshot: () => ({ status: "ready", value: { showPersonaSwitcher: false } }), subscribe: () => () => {} };
   const { slots } = applyClient(plugin, { scope });
-  assert.deepEqual(slots.map((entry) => entry.meta.name), ["plugins.row.config", "plugins.row.config", "conversation.session.header.actions"]);
+  assert.deepEqual(slots.map((entry) => entry.meta.name), ["plugins.row.config", "plugins.row.config", "conversation.session.header.actions", "conversation.hero.options"]);
 });
 
 test("a scope that cannot be read at boot still registers everything", async () => {
@@ -173,4 +175,16 @@ test("the test seam exposes the write path and nothing else that could drift", a
   assert.deepEqual(Object.keys(plugin.__test).sort(), [
     "cardPreview", "commitSettingsOps", "css", "dictionaries", "holdComposer", "postJson", "reservedName", "settingsOpsApplied", "usableCardNames",
   ]);
+});
+
+test("the package ships zh and en locale metadata the host can resolve", async () => {
+  const en = JSON.parse(await readFile(new URL("../locale/en.json", import.meta.url), "utf8"));
+  const zh = JSON.parse(await readFile(new URL("../locale/zh.json", import.meta.url), "utf8"));
+  assert.deepEqual(Object.keys(zh.meta).sort(), Object.keys(en.meta).sort());
+  for (const doc of [en, zh]) {
+    assert.equal(typeof doc.meta.title, "string");
+    assert.ok(doc.meta.title.trim() !== "", "locale meta.title must not be empty");
+    assert.equal(typeof doc.meta.description, "string");
+    assert.ok(doc.meta.description.trim() !== "", "locale meta.description must not be empty");
+  }
 });

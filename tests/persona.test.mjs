@@ -27,6 +27,26 @@ test("a session choice of none disables the persona instead of falling through",
   assert.deepEqual(resolveCard(config, { sessionId: "s1", cwd: "D:\\DSH" }), { name: null, text: null, source: "session" });
 });
 
+test("a padded session choice of none reads the same as the sentinel itself", () => {
+  const config = { cards, active: "大肥鱼", sessions: { s1: " none " }, workspaces: { "D:\\DSH": "严肃" } };
+  assert.deepEqual(resolveCard(config, { sessionId: "s1", cwd: "D:\\DSH" }), { name: null, text: null, source: "session" });
+});
+
+test("a padded workspace choice of none stops the search instead of falling through", () => {
+  const config = { cards, active: "大肥鱼", workspaces: { "D:\\DSH": " none " } };
+  assert.deepEqual(resolveCard(config, { cwd: "D:\\DSH" }), { name: null, text: null, source: "workspace" });
+});
+
+test("a padded default card name resolves to that card", () => {
+  const card = resolveCard({ cards, active: " 大肥鱼 " }, {});
+  assert.deepEqual(card, { name: "大肥鱼", text: "你是一条大肥鱼。", source: "default" });
+});
+
+test("resolveCard tolerates a null or missing target", () => {
+  assert.deepEqual(resolveCard({ cards, active: "大肥鱼" }, null), { name: "大肥鱼", text: "你是一条大肥鱼。", source: "default" });
+  assert.deepEqual(resolveCard({ cards, active: "大肥鱼" }, undefined), { name: "大肥鱼", text: "你是一条大肥鱼。", source: "default" });
+});
+
 test("a session choice that names a deleted card falls through, it does not disable", () => {
   const config = { cards, active: "大肥鱼", sessions: { s1: "删掉的卡" } };
   const card = resolveCard(config, { sessionId: "s1", cwd: "D:\\DSH" });

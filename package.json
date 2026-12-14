@@ -1,6 +1,6 @@
 {
-  "name": "dsh-soul",
-  "version": "0.2.2-rc.1",
+  "name": "@runfa.li/dsh-soul",
+  "version": "0.1.0",
   "description": "给 DSH 加一个「灵魂」：在设置里写 Markdown 人设卡，按 会话 → 工作区 → 默认卡 解析后注入系统提示词；聊天标题栏和新会话页可给单个会话换卡；模型只读（persona_read）。只做人设，不含记忆。",
   "type": "module",
   "main": "index.js",
@@ -18,7 +18,7 @@
       "platform": "web"
     },
     "compatibility": {
-      "dsh": ">=0.2.0-rc.2 <0.3.0-0 || 0.2.1-rc.1 || 0.2.1-rc.2 || 0.2.1-rc.3 || 0.2.1-rc.4 || 0.2.1-rc.5",
+      "dsh": "^0.3.0-rc.1 || >=0.2.0-rc.2 <0.3.0-0 || 0.2.1-rc.1 || 0.2.1-rc.2 || 0.2.1-rc.3 || 0.2.1-rc.4 || 0.2.1-rc.5",
       "dshReleases": {
         "0.1.5-rc.2": "incompatible",
         "0.1.5-rc.3": "incompatible",
@@ -33,11 +33,11 @@
         "0.2.1-rc.2": "compatible",
         "0.2.1-rc.3": "compatible",
         "0.2.1-rc.4": "compatible",
-        "0.2.1-rc.5": "compatible"
+        "0.2.1-rc.5": "compatible",
+        "0.3.0-rc.1": "compatible"
       },
       "node": ">=20.18",
       "profiles": [
-        "web",
         "desktop"
       ]
     }
@@ -49,6 +49,8 @@
     "routes.js",
     "client.js",
     "cordis.patch.yml",
+    "tests",
+    "CHANGELOG.md",
     "README.md",
     "README.zh-CN.md",
     "LICENSE"
@@ -62,23 +64,36 @@
     "system-prompt"
   ],
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/runfali/dsh-soul.git"
+  },
+  "homepage": "https://github.com/runfali/dsh-soul#readme",
+  "bugs": {
+    "url": "https://github.com/runfali/dsh-soul/issues"
+  },
   "engines": {
     "node": ">=20.18",
-    "dsh": ">=0.2.0-rc.2 <0.3.0-0 || 0.2.1-rc.1 || 0.2.1-rc.2 || 0.2.1-rc.3 || 0.2.1-rc.4 || 0.2.1-rc.5"
+    "dsh": "^0.3.0-rc.1 || >=0.2.0-rc.2 <0.3.0-0 || 0.2.1-rc.1 || 0.2.1-rc.2 || 0.2.1-rc.3 || 0.2.1-rc.4 || 0.2.1-rc.5"
   },
   "dependencies": {
-    "@deepseek-ai/schemastery": "^3.18.4"
+    "@deepseek-ai/schemastery": "~3.20.0"
   },
   "peerDependencies": {
     "react": "^18.2.0"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "^4.0.5",
-    "@deepseek-ai/dsh-system-prompt": "0.2.1-rc.3",
-    "@deepseek-ai/dsh-tools": "0.2.1-rc.3",
+    "@deepseek-ai/cordis": "~4.2.0",
+    "@deepseek-ai/dsh-session-projection": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.1",
     "react": "18.3.1"
   },
   "scripts": {
-    "test": "node --test --experimental-test-isolation=none tests/*.test.mjs"
+    "test": "node --test --experimental-test-isolation=none tests/*.test.mjs",
+    "smoke": "node -e \"import('./index.js').then(m => console.log('exports:', Object.keys(m).join(',')))\""
   }
 }
